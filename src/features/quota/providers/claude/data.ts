@@ -43,6 +43,15 @@ export type ClaudeQuotaData = {
 
 const ROUTER_TIMEOUT_MS = 5000;
 
+/**
+ * True when a card's windows came from the router because Anthropic refused the usage call.
+ * The reset-grants block reads the same throttled endpoint, so callers skip it then.
+ */
+export const usesRouterReading = (quota: unknown): boolean =>
+  typeof quota === 'object' &&
+  quota !== null &&
+  typeof (quota as { routerReadingAtMs?: unknown }).routerReadingAtMs === 'number';
+
 // Router window ids → the usage-payload keys the card already renders.
 const ROUTER_WINDOW_KEYS: Record<string, 'five_hour' | 'seven_day' | 'seven_day_opus'> = {
   five_hour: 'five_hour',
