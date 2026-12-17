@@ -201,6 +201,17 @@ describe('cooldown timer semantics', () => {
   });
 });
 
+// Rendered markup escapes quotes and apostrophes, so compare against the escaped text;
+// the active language depends on which test files ran before this one.
+const escaped = (key: string) =>
+  i18n
+    .t(key)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#x27;');
+
 describe('cooldown section rendering', () => {
   test('does not add a panel for old servers or known-empty state', () => {
     expect(render()).toBe('');
@@ -221,11 +232,11 @@ describe('cooldown section rendering', () => {
   });
 
   test('keeps the reset action contextual and exposes pending state', () => {
-    expect(render(snapshot)).not.toContain(i18n.t('auth_files.cooldown_reset_button'));
+    expect(render(snapshot)).not.toContain(escaped('auth_files.cooldown_reset_button'));
 
     const available = render(snapshot, { onReset: () => {} });
-    expect(available).toContain(i18n.t('auth_files.cooldown_reset_button'));
-    expect(available).toContain(i18n.t('auth_files.cooldown_reset_hint'));
+    expect(available).toContain(escaped('auth_files.cooldown_reset_button'));
+    expect(available).toContain(escaped('auth_files.cooldown_reset_hint'));
     expect(available).not.toContain('disabled=""');
 
     const pending = render(snapshot, { onReset: () => {}, resetting: true });
