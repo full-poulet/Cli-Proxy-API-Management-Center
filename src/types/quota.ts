@@ -178,6 +178,8 @@ export interface ClaudeQuotaState {
   windows: ClaudeQuotaWindow[];
   extraUsage?: ClaudeExtraUsage | null;
   planType?: string | null;
+  /** Windows taken from the Fleet router's last check (Anthropic's usage endpoint refused). */
+  routerReadingAtMs?: number | null;
   error?: string;
   errorStatus?: number;
 }

@@ -1,6 +1,8 @@
 import { expect, spyOn, test } from 'bun:test';
 import type { TFunction } from 'i18next';
-import { apiCallApi, authFilesApi } from '@/services/api';
+import { apiCallApi, authFilesApi, routingApi } from '@/services/api';
+import { useAuthStore } from '@/stores';
+import type { RoutingPayload } from '@/types';
 import { CLAUDE_CONFIG } from '@/features/quota/providers/claude/data';
 import { claudeUsageFromHeaders } from '@/features/quota/providers/claude/headerQuota';
 
@@ -137,6 +139,45 @@ test('preserves a successful profile when usage falls back to inference headers'
   } finally {
     requests.mockRestore();
     credentials.mockRestore();
+  }
+});
+
+test('a throttled standby login without traffic shows the router reading, not the 429', async () => {
+  const file = { name: 'claude-standby.json', authIndex: 'standby-index' };
+  const requests = spyOn(apiCallApi, 'request').mockResolvedValue({
+    statusCode: 429, header: {}, body: null, bodyText: 'Rate limited',
+  });
+  const credentials = spyOn(authFilesApi, 'list').mockResolvedValue({ files: [file] });
+  const reportedAtMs = Date.now() - 60_000;
+  const account = {
+    name: file.name, stale: false, reportedAtMs,
+    windows: [
+      { id: 'seven_day', remainingPct: 28, resetsAtMs: Date.now() + 86_400_000 },
+      { id: 'seven_day_oi', remainingPct: 27, resetsAtMs: Date.now() + 86_400_000 },
+    ],
+  };
+  const routing = spyOn(routingApi, 'getRouting').mockImplementation(
+    async () => ({ providers: [{ id: 'claude', accounts: [account] }] }) as unknown as RoutingPayload
+  );
+  const session = spyOn(useAuthStore, 'getState').mockReturnValue({
+    ...useAuthStore.getState(),
+    apiBase: 'http://proxy.test',
+  });
+  const t = ((key: string) => key) as TFunction;
+  try {
+    const data = await CLAUDE_CONFIG.fetchQuota(file, t);
+    expect(data.windows.map((window) => [window.id, window.usedPercent])).toEqual([
+      ['seven-day', 72],
+      ['seven-day-opus', 73],
+    ]);
+    expect(data.routerReadingAtMs).toBe(reportedAtMs);
+    account.stale = true; // an outdated router reading must not hide the real error
+    await expect(CLAUDE_CONFIG.fetchQuota(file, t)).rejects.toThrow();
+  } finally {
+    session.mockRestore();
+    requests.mockRestore();
+    credentials.mockRestore();
+    routing.mockRestore();
   }
 });
 

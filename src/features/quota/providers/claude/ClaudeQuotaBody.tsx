@@ -22,6 +22,7 @@ export function ClaudeQuotaBody({ quota, classes }: QuotaBodyProps<ClaudeQuotaSt
   const windows = quota.windows ?? [];
   const extraUsage = quota.extraUsage ?? null;
   const planType = quota.planType ?? null;
+  const routerReadingAtMs = quota.routerReadingAtMs ?? null;
 
   return (
     <>
@@ -77,6 +78,16 @@ export function ClaudeQuotaBody({ quota, classes }: QuotaBodyProps<ClaudeQuotaSt
             </div>
           );
         })
+      )}
+      {routerReadingAtMs !== null && windows.length > 0 && (
+        <div className={classes.quotaMessage}>
+          {t('claude_quota.router_reading', {
+            time: new Date(routerReadingAtMs).toLocaleTimeString(i18n.resolvedLanguage, {
+              hour: '2-digit',
+              minute: '2-digit',
+            }),
+          })}
+        </div>
       )}
     </>
   );

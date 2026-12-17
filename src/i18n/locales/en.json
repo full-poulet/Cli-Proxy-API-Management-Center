@@ -481,6 +481,7 @@
     "loading": "Loading quota...",
     "load_failed": "Failed to load quota: {{message}}",
     "login_expired": "Login expired. Sign in again under OAuth Login.",
+    "router_reading": "From the router's last check at {{time}}: Anthropic's usage page is busy.",
     "missing_auth_index": "Auth file missing auth_index",
     "empty_windows": "No quota data available",
     "refresh_button": "Refresh Quota",
