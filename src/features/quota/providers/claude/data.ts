@@ -41,6 +41,8 @@ export type ClaudeQuotaData = {
   routerReadingAtMs?: number | null;
 };
 
+const ROUTER_TIMEOUT_MS = 5000;
+
 // Router window ids → the usage-payload keys the card already renders.
 const ROUTER_WINDOW_KEYS: Record<string, 'five_hour' | 'seven_day' | 'seven_day_opus'> = {
   five_hour: 'five_hour',
@@ -60,7 +62,8 @@ export async function claudeUsageFromRouter(
 ): Promise<{ usage: ClaudeUsagePayload; reportedAtMs: number } | null> {
   const apiBase = useAuthStore.getState().apiBase;
   if (!apiBase) return null;
-  const routing = await routingApi.getRouting(apiBase);
+  // Bounded: a stalled router must not keep the card loading; a timeout keeps the original error.
+  const routing = await routingApi.getRouting(apiBase, AbortSignal.timeout(ROUTER_TIMEOUT_MS));
   const account = routing.providers
     .find((provider) => provider.id === 'claude')
     ?.accounts.find((item) => item.name === fileName);
