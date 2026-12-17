@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import i18n from '@/i18n';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
@@ -17,6 +18,16 @@ const draft = (model: ModelAlias): ModelEntryInput => ({
 });
 
 describe('provider model options', () => {
+  // The assertions use translation keys; other test files leave a language active.
+  let previousLanguage = '';
+  beforeAll(async () => {
+    previousLanguage = i18n.language;
+    await i18n.changeLanguage('cimode');
+  });
+  afterAll(async () => {
+    await i18n.changeLanguage(previousLanguage);
+  });
+
   test('editing hybrid levels preserves budgets, explicit booleans and future fields', () => {
     const thinking = {
       min: 128,
