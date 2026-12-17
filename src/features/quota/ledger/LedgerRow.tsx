@@ -15,6 +15,7 @@ import type { RoutingRankChip } from '@/features/routing/logic';
 import { QUOTA_ADAPTERS } from '../providers';
 import { isQuotaRefreshDisabled } from '../logic';
 import { useClaudeResetGrants } from '../providers/claude/ClaudeResetGrants';
+import { usesRouterReading } from '../providers/claude/data';
 import type { QuotaClassMap } from '../types';
 import { LedgerWindowColumn } from './LedgerWindowColumn';
 import type { LedgerCredential } from './ledgerModel';
@@ -53,7 +54,7 @@ export function LedgerRow(props: LedgerRowProps) {
   const loading = status === 'loading';
   const claudeReset = useClaudeResetGrants(
     entry.file,
-    entry.type === 'claude' && status !== 'idle',
+    entry.type === 'claude' && status !== 'idle' && !usesRouterReading(credential.source),
     !canRefresh || loading || resetting,
     credential.source,
     onRefresh

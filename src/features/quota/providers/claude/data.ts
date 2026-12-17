@@ -12,7 +12,8 @@ import type {
   ClaudeQuotaWindow,
   ClaudeUsagePayload,
 } from '@/types';
-import { apiCallApi, authFilesApi, getApiCallErrorMessage } from '@/services/api';
+import { apiCallApi, authFilesApi, getApiCallErrorMessage, routingApi } from '@/services/api';
+import { useAuthStore } from '@/stores';
 import { claudeUsageFromHeaders } from './headerQuota';
 import {
   CLAUDE_PROFILE_URL,
@@ -36,7 +37,58 @@ export type ClaudeQuotaData = {
   windows: ClaudeQuotaWindow[];
   extraUsage?: ClaudeExtraUsage | null;
   planType?: string | null;
+  /** Set when the windows come from the Fleet router's last check, not from Anthropic. */
+  routerReadingAtMs?: number | null;
 };
+
+const ROUTER_TIMEOUT_MS = 5000;
+
+/**
+ * True when a card's windows came from the router because Anthropic refused the usage call.
+ * The reset-grants block reads the same throttled endpoint, so callers skip it then.
+ */
+export const usesRouterReading = (quota: unknown): boolean =>
+  typeof quota === 'object' &&
+  quota !== null &&
+  typeof (quota as { routerReadingAtMs?: unknown }).routerReadingAtMs === 'number';
+
+// Router window ids → the usage-payload keys the card already renders.
+const ROUTER_WINDOW_KEYS: Record<string, 'five_hour' | 'seven_day' | 'seven_day_opus'> = {
+  five_hour: 'five_hour',
+  seven_day: 'seven_day',
+  seven_day_oi: 'seven_day_opus',
+};
+
+/**
+ * The Fleet router's latest reading for this login (its hourly 1-token check or live
+ * headers), as a usage payload. Used when Anthropic throttles the usage endpoint and the
+ * login has no recent traffic of its own, e.g. a standby login. Null when the router has
+ * no current reading for this file.
+ */
+export async function claudeUsageFromRouter(
+  fileName: string,
+  now = Date.now()
+): Promise<{ usage: ClaudeUsagePayload; reportedAtMs: number } | null> {
+  const apiBase = useAuthStore.getState().apiBase;
+  if (!apiBase) return null;
+  // Bounded: a stalled router must not keep the card loading; a timeout keeps the original error.
+  const routing = await routingApi.getRouting(apiBase, AbortSignal.timeout(ROUTER_TIMEOUT_MS));
+  const account = routing.providers
+    .find((provider) => provider.id === 'claude')
+    ?.accounts.find((item) => item.name === fileName);
+  if (!account || account.stale || account.reportedAtMs === null) return null;
+  const usage: ClaudeUsagePayload = {};
+  for (const window of account.windows) {
+    const key = ROUTER_WINDOW_KEYS[window.id];
+    if (!key || window.remainingPct === null || window.resetsAtMs === null) continue;
+    if (window.resetsAtMs <= now) continue;
+    usage[key] = {
+      utilization: 100 - window.remainingPct,
+      resets_at: new Date(window.resetsAtMs).toISOString(),
+    };
+  }
+  return Object.keys(usage).length ? { usage, reportedAtMs: account.reportedAtMs } : null;
+}
 
 const findFableUsageLimit = (payload: ClaudeUsagePayload) => {
   if (!Array.isArray(payload.limits)) return null;
@@ -212,6 +264,18 @@ const fetchClaudeQuota = async (file: AuthFileItem, t: TFunction): Promise<Claud
       } catch {
         // Preserve the original usage error if no unexpired observation is available.
       }
+      try {
+        const reading = await claudeUsageFromRouter(file.name);
+        if (reading) {
+          return {
+            windows: buildClaudeQuotaWindows(reading.usage, t),
+            planType,
+            routerReadingAtMs: reading.reportedAtMs,
+          };
+        }
+      } catch {
+        // Router unreachable: keep the original usage error.
+      }
     }
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
   }
@@ -238,6 +302,7 @@ export const CLAUDE_CONFIG: QuotaProviderData<ClaudeQuotaState, ClaudeQuotaData>
     windows: data.windows,
     extraUsage: data.extraUsage,
     planType: data.planType,
+    routerReadingAtMs: data.routerReadingAtMs ?? null,
   }),
   buildErrorState: (message, status) => ({
     status: 'error',
