@@ -127,9 +127,9 @@ export const captureQuotaCacheGeneration = (name?: string) => {
   return { cacheGeneration, fileGenerations, name };
 };
 
-export const commitIfQuotaCacheCurrent = (
+/** Check the session and credential before starting a dependent request or saving its result. */
+export const isQuotaCacheCurrent = (
   generation: ReturnType<typeof captureQuotaCacheGeneration>,
-  commit: () => void,
   name: string | undefined = generation.name
 ): boolean => {
   const current = useQuotaStore.getState();
@@ -142,6 +142,16 @@ export const commitIfQuotaCacheCurrent = (
   } else if (current.fileGenerations !== generation.fileGenerations) {
     return false;
   }
+  return true;
+};
+
+/** Apply a quota result only while its original session and credential are current. */
+export const commitIfQuotaCacheCurrent = (
+  generation: ReturnType<typeof captureQuotaCacheGeneration>,
+  commit: () => void,
+  name: string | undefined = generation.name
+): boolean => {
+  if (!isQuotaCacheCurrent(generation, name)) return false;
   commit();
   return true;
 };

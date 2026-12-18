@@ -6,7 +6,8 @@ import {
   normalizeCodexAccountCredits,
 } from '@/features/quota/providers/codex/data';
 import type { CodexQuotaState, CodexUsagePayload } from '@/types';
-import { apiCallApi, type ApiCallRequest, type ApiCallResult } from '@/services/api';
+import { apiCallApi, authFilesApi, type ApiCallRequest, type ApiCallResult } from '@/services/api';
+import { useQuotaStore } from '@/stores/useQuotaStore';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
   CODEX_SUBSCRIPTION_URL,
@@ -17,6 +18,7 @@ import {
 
 const t = ((key: string) => key) as TFunction;
 const originalApiCallRequest = apiCallApi.request;
+const originalRefresh = authFilesApi.requestManualRefresh;
 
 const result = (statusCode: number, body: unknown = null): ApiCallResult => ({
   statusCode,
@@ -64,6 +66,61 @@ const CURRENT_CODEX_USAGE_PAYLOAD: CodexUsagePayload = {
 
 afterEach(() => {
   apiCallApi.request = originalApiCallRequest;
+  authFilesApi.requestManualRefresh = originalRefresh;
+});
+
+describe('Codex quota token expiry', () => {
+  const file = { name: 'codex.json', type: 'codex', auth_index: 'codex:1' };
+  const expired = result(401, { error: { code: 'token_expired', message: 'Expired' } });
+
+  test('refreshes just the expired login and retries usage once', async () => {
+    const calls: string[] = [];
+    authFilesApi.requestManualRefresh = async (name, index) => {
+      calls.push(`refresh ${name} ${index}`);
+    };
+    apiCallApi.request = async ({ url, authIndex }) => {
+      if (url === CODEX_RATE_LIMIT_RESET_CREDITS_URL) return result(200, { credits: [] });
+      calls.push(`${url} ${authIndex}`);
+      return calls.length === 1 ? expired : result(200, CURRENT_CODEX_USAGE_PAYLOAD);
+    };
+
+    const quota = await CODEX_CONFIG.fetchQuota(file, t);
+    expect(quota.windows[0]?.usedPercent).toBe(1);
+    expect(calls).toEqual([
+      `${CODEX_USAGE_URL} codex:1`,
+      'refresh codex.json codex:1',
+      `${CODEX_USAGE_URL} codex:1`,
+    ]);
+  });
+
+  test('stops on repeat expiry and leaves unrelated 401s alone', async () => {
+    let refreshes = 0;
+    authFilesApi.requestManualRefresh = async () => {
+      refreshes++;
+    };
+    apiCallApi.request = async () => result(401, { error: { message: 'Denied' } });
+    await expect(CODEX_CONFIG.fetchQuota(file, t)).rejects.toThrow('401 Denied');
+    expect(refreshes).toBe(0);
+
+    let reads = 0;
+    apiCallApi.request = async () => (++reads <= 2 ? expired : result(500));
+    await expect(CODEX_CONFIG.fetchQuota(file, t)).rejects.toThrow('401 Expired');
+    expect(refreshes).toBe(1);
+    expect(reads).toBe(2);
+  });
+
+  test('a late 401 cannot refresh a replaced credential', async () => {
+    let refreshed = false;
+    authFilesApi.requestManualRefresh = async () => {
+      refreshed = true;
+    };
+    apiCallApi.request = async () => {
+      useQuotaStore.getState().clearQuotaCache([file.name]);
+      return expired;
+    };
+    await expect(CODEX_CONFIG.fetchQuota(file, t)).rejects.toThrow();
+    expect(refreshed).toBeFalse();
+  });
 });
 
 describe('Codex current usage payload', () => {

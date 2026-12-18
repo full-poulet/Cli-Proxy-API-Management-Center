@@ -14,7 +14,10 @@ import type {
   CodexQuotaWindow,
   CodexUsagePayload,
 } from '@/types';
-import { apiCallApi, getApiCallErrorMessage } from '@/services/api';
+import { apiCallApi, authFilesApi, getApiCallErrorMessage } from '@/services/api';
+import { guardConfigConnection } from '@/services/api/configValue';
+import { captureQuotaCacheGeneration, isQuotaCacheCurrent } from '@/stores/useQuotaStore';
+import { isRecord } from '@/utils/helpers';
 import {
   CODEX_RATE_LIMIT_RESET_CREDITS_URL,
   CODEX_RATE_LIMIT_RESET_CREDITS_CONSUME_URL,
@@ -413,7 +416,21 @@ const fetchCodexResetCredits = async (
   }
 };
 
+/** Keep follow-up requests on the login that started the quota read or credit reset. */
+const guardCodexLogin = (file: AuthFileItem) => {
+  const assertConnection = guardConfigConnection();
+  const generation = captureQuotaCacheGeneration(file.name);
+  return () => {
+    assertConnection();
+    if (!isQuotaCacheCurrent(generation)) {
+      throw new DOMException('The credential changed.', 'AbortError');
+    }
+  };
+};
+
+/** Refresh only an explicitly expired Codex access token, then repeat the reads once. */
 const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQuotaData> => {
+  const assertCurrent = guardCodexLogin(file);
   const rawAuthIndex = file['auth_index'] ?? file.authIndex;
   const authIndex = normalizeAuthIndex(rawAuthIndex);
   if (!authIndex) {
@@ -425,15 +442,37 @@ const fetchCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQ
   const accountId = resolveCodexChatgptAccountId(file);
   const requestHeader = buildCodexRequestHeader(file);
 
-  const [result, liveSubscriptionActiveUntil] = await Promise.all([
-    apiCallApi.request({
-      authIndex,
-      method: 'GET',
-      url: CODEX_USAGE_URL,
-      header: requestHeader,
-    }),
-    fetchCodexSubscriptionActiveUntil(authIndex, accountId, requestHeader),
-  ]);
+  const readQuota = () =>
+    Promise.all([
+      apiCallApi.request({
+        authIndex,
+        method: 'GET',
+        url: CODEX_USAGE_URL,
+        header: requestHeader,
+      }),
+      fetchCodexSubscriptionActiveUntil(authIndex, accountId, requestHeader),
+    ]);
+
+  let [result, liveSubscriptionActiveUntil] = await readQuota();
+  assertCurrent();
+  const error = isRecord(result.body) ? result.body.error : null;
+  if (
+    result.statusCode === 401 &&
+    isRecord(error) &&
+    error.code === 'token_expired' &&
+    !file.runtimeOnly &&
+    !isDisabledAuthFile(file)
+  ) {
+    try {
+      await authFilesApi.requestManualRefresh(file.name, authIndex);
+    } catch {
+      // Keep credential refresh details out of the quota card and notifications.
+      throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
+    }
+    assertCurrent();
+    [result, liveSubscriptionActiveUntil] = await readQuota();
+    assertCurrent();
+  }
 
   if (result.statusCode < 200 || result.statusCode >= 300) {
     throw createStatusError(getApiCallErrorMessage(result), result.statusCode);
@@ -515,7 +554,9 @@ const consumeCodexRateLimitResetCredit = async (
 };
 
 const resetCodexQuota = async (file: AuthFileItem, t: TFunction): Promise<CodexQuotaData> => {
+  const assertCurrent = guardCodexLogin(file);
   await consumeCodexRateLimitResetCredit(file, t);
+  assertCurrent();
   return fetchCodexQuota(file, t);
 };
 
